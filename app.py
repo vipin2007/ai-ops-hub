@@ -303,6 +303,7 @@ def get_logs(limit: int = 25):
     """Return recent LLM telemetry logs."""
     return {"logs": get_recent_logs(limit=limit)}
 
+'''
 @app.post("/dashboard/insights")
 def dashboard_insights():
     """Send aggregated /stats JSON to Gemini and return an executive summary."""
@@ -342,5 +343,54 @@ def dashboard_insights():
             "model": GEMINI_MODEL,
             "insights": response.text or "No insights returned.",
         }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to generate insights: {exc}")
+'''
+
+
+@app.post("/dashboard/insights")
+def dashboard_insights():
+    """Send aggregated /stats JSON to Gemini and return an executive summary."""
+    try:
+        api_key = os.getenv("GEMINI_API_KEY")
+        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        if not api_key:
+            raise HTTPException(
+                status_code=400,
+                detail="GEMINI_API_KEY is missing. Add it to your .env file to generate insights.",
+            )
+
+        stats = get_summary_stats()
+        totals = stats.get("totals", {})
+        if not totals or totals.get("total_calls", 0) == 0:
+            return {
+                "provider": "gemini",
+                "model": model,
+                "insights": "No LLM calls have been logged yet. Send a few prompts first, then generate insights.",
+            }
+
+        prompt = (
+            "You are an AI FinOps & Observability Analyst. "
+            """Analyze the following aggregated LLM telemetry JSON and return ONLY:
+1. A concise **3-bullet Executive Summary** (usage, latency/reliability, spend).
+2. **Cost-Saving Recommendations** (2-3 actionable bullets, e.g., model downshifting, retry/error fixes).
+
+"""
+            f"""Telemetry JSON:
+{json.dumps(stats, indent=2)}"""
+        )
+
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+        )
+        return {
+            "provider": "gemini",
+            "model": model,
+            "insights": response.text or "No insights returned.",
+        }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to generate insights: {exc}")
