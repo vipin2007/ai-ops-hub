@@ -1,0 +1,10 @@
+# Web framework for the HTTP server and REST API endpoints (GET /, POST /ask)
+fastapi
+# ASGI server that runs the FastAPI app
+uvicorn
+# Loads key=value pairs from .env into os.environ
+python-dotenv
+# Official Anthropic Python SDK
+anthropic
+# Official Google GenAI SDK (Gemini)
+google-genai
