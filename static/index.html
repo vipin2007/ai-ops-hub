@@ -1,27 +1,28 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8" /> <!-- Character encoding for symbols/emojis -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" /> <!-- Responsive sizing -->
   <title>LLM Switcher Demo</title>
   <style>
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; display: flex; justify-content: center; }
-    .container { width: 100%; max-width: 720px; background: #1e293b; border-radius: 12px; padding: 20px; box-shadow: 0 12px 32px rgba(0,0,0,0.35); }
-    h1 { margin: 0 0 16px; font-size: 1.25rem; color: #38bdf8; }
-    .row { display: flex; gap: 10px; margin-bottom: 12px; align-items: center; }
-    select, textarea, button { border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 0.95rem; }
-    select { padding: 8px 12px; }
-    textarea { width: 100%; min-height: 110px; padding: 12px; resize: vertical; margin-bottom: 12px; }
-    button { background: #38bdf8; color: #0f172a; font-weight: 600; border: none; padding: 10px 20px; cursor: pointer; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    #meta { font-size: 0.8rem; color: #94a3b8; margin-top: 16px; }
-    #output { margin-top: 8px; padding: 14px; border-radius: 8px; background: #0f172a; border: 1px solid #334155; white-space: pre-wrap; min-height: 80px; line-height: 1.5; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; } /* Consistent sizing */
+    body { margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; display: flex; justify-content: center; } /* Dark centered page */
+    .container { width: 100%; max-width: 720px; background: #1e293b; border-radius: 12px; padding: 20px; box-shadow: 0 12px 32px rgba(0,0,0,0.35); } /* Main card */
+    h1 { margin: 0 0 16px; font-size: 1.25rem; color: #38bdf8; } /* Heading */
+    .row { display: flex; gap: 10px; margin-bottom: 12px; align-items: center; } /* Label + dropdown row */
+    select, textarea, button { border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 0.95rem; } /* Shared input style */
+    select { padding: 8px 12px; } /* Dropdown padding */
+    textarea { width: 100%; min-height: 110px; padding: 12px; resize: vertical; margin-bottom: 12px; } /* Prompt box */
+    button { background: #38bdf8; color: #0f172a; font-weight: 600; border: none; padding: 10px 20px; cursor: pointer; } /* Send button */
+    button:disabled { opacity: 0.5; cursor: not-allowed; } /* Disabled state while waiting */
+    #meta { font-size: 0.8rem; color: #94a3b8; margin-top: 16px; } /* Status / provider / model line */
+    #output { margin-top: 8px; padding: 14px; border-radius: 8px; background: #0f172a; border: 1px solid #334155; white-space: pre-wrap; min-height: 80px; line-height: 1.5; } /* Reply box */
   </style>
 </head>
 <body>
   <div class="container">
     <h1>LLM Switcher Demo (Anthropic &amp; Gemini)</h1>
+    <!-- Selected value is sent to POST /ask as `provider` -->
     <div class="row">
       <label for="provider">LLM:</label>
       <select id="provider">
@@ -29,43 +30,49 @@
         <option value="gemini">Google (Gemini)</option>
       </select>
     </div>
-    <textarea id="prompt" placeholder="Enter your prompt here..."></textarea>
-    <button id="send-btn">Send Prompt</button>
-    <div id="meta"></div>
-    <div id="output">Your answer will appear here.</div>
+    <textarea id="prompt" placeholder="Enter your prompt here..."></textarea> <!-- User prompt input -->
+    <button id="send-btn">Send Prompt</button> <!-- Triggers POST /ask -->
+    <div id="meta"></div> <!-- Shows Calling... / Provider | Model -->
+    <div id="output">Your answer will appear here.</div> <!-- Shows reply or error -->
   </div>
   <script>
+    // 1. Grab DOM elements we read or update
     const providerEl = document.getElementById("provider");
     const promptEl = document.getElementById("prompt");
     const sendBtn = document.getElementById("send-btn");
     const metaEl = document.getElementById("meta");
     const outputEl = document.getElementById("output");
 
+    // 2. On click, validate input, call POST /ask, and render the result
     sendBtn.addEventListener("click", async () => {
       const prompt = promptEl.value.trim();
-      if (!prompt) { outputEl.textContent = "Please enter a prompt first."; return; }
-      sendBtn.disabled = true;
+      if (!prompt) { outputEl.textContent = "Please enter a prompt first."; return; } // Skip empty prompts
+
+      sendBtn.disabled = true; // Prevent duplicate clicks while waiting
       metaEl.textContent = `Calling ${providerEl.value}...`;
       outputEl.textContent = "Thinking...";
+
       try {
+        // Send JSON { provider, prompt } to FastAPI backend
         const res = await fetch("/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: providerEl.value, prompt }),
         });
         const data = await res.json();
-        if (!res.ok) {
+
+        if (!res.ok) { // HTTP 400/500 errors come back in data.detail
           metaEl.textContent = "Error";
           outputEl.textContent = data.detail || "Request failed.";
           return;
         }
         metaEl.textContent = `Provider: ${data.provider} | Model: ${data.model}`;
-        outputEl.textContent = data.reply;
-      } catch (err) {
+        outputEl.textContent = data.reply; // textContent prevents HTML/XSS injection
+      } catch (err) { // Network failure or server stopped
         metaEl.textContent = "Network error";
         outputEl.textContent = err.message;
       } finally {
-        sendBtn.disabled = false;
+        sendBtn.disabled = false; // Always re-enable button when done
       }
     });
   </script>
