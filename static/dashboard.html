@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Org AI Observability &amp; FinOps Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #233044;
+      --text: #e6edf3;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    h1 { font-size: 1.5rem; font-weight: 600; }
+    .subtitle { color: var(--muted); font-size: 0.875rem; }
+    .actions { display: flex; gap: 10px; align-items: center; }
+    button, a.btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    button:hover, a.btn:hover { border-color: var(--accent); }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .card-value { font-size: 1.75rem; font-weight: 700; margin-top: 6px; }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 24px;
+      overflow-x: auto;
+    }
+    h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 500; font-size: 0.78rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--green); }
+    .badge-err { background: rgba(239, 68, 68, 0.15); color: var(--red); }
+    .empty { color: var(--muted); text-align: center; padding: 24px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Org AI Observability &amp; FinOps Dashboard</h1>
+        <p class="subtitle">Live LLM usage, cost attribution, latency, and quality telemetry</p>
+      </div>
+      <div class="actions">
+        <a class="btn" href="/">Back to Switcher</a>
+        <button id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-label">Total Calls</div>
+        <div class="card-value" id="totalCalls">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Total Tokens</div>
+        <div class="card-value" id="totalTokens">0</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Total Estimated Cost (USD)</div>
+        <div class="card-value" id="totalCost">$0.000000</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Average Latency</div>
+        <div class="card-value" id="avgLatency">0 ms</div>
+      </div>
+    </div>
+
+    <section>
+      <h2>Breakdown by Agent / Provider / Model</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Agent</th>
+            <th>Provider</th>
+            <th>Model</th>
+            <th>Calls</th>
+            <th>Success / Error</th>
+            <th>Total Tokens</th>
+            <th>Cost (USD)</th>
+            <th>Avg Latency</th>
+            <th>Feedback</th>
+          </tr>
+        </thead>
+        <tbody id="breakdownBody">
+          <tr><td colspan="9" class="empty">Loading...</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Recent Call Logs</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Timestamp</th>
+            <th>Team</th>
+            <th>Agent</th>
+            <th>Provider / Model</th>
+            <th>Tokens</th>
+            <th>Cost (USD)</th>
+            <th>Latency</th>
+            <th>Status</th>
+            <th>Feedback</th>
+          </tr>
+        </thead>
+        <tbody id="logsBody">
+          <tr><td colspan="10" class="empty">Loading...</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    function fmtNum(n) {
+      return Number(n || 0).toLocaleString();
+    }
+    function fmtCost(c) {
+      return "$" + Number(c || 0).toFixed(6);
+    }
+
+    async function loadDashboard() {
+      try {
+        const [statsRes, logsRes] = await Promise.all([
+          fetch("/stats"),
+          fetch("/logs?limit=25")
+        ]);
+        const stats = await statsRes.json();
+        const logsData = await logsRes.json();
+
+        const totals = stats.totals || {};
+        document.getElementById("totalCalls").textContent = fmtNum(totals.total_calls);
+        document.getElementById("totalTokens").textContent = fmtNum(totals.total_tokens);
+        document.getElementById("totalCost").textContent = fmtCost(totals.total_cost_usd);
+        document.getElementById("avgLatency").textContent = `${totals.avg_latency_ms || 0} ms`;
+
+        const breakdown = stats.breakdown || [];
+        const breakdownBody = document.getElementById("breakdownBody");
+        if (!breakdown.length) {
+          breakdownBody.innerHTML = '<tr><td colspan="9" class="empty">No telemetry recorded yet.</td></tr>';
+        } else {
+          breakdownBody.innerHTML = breakdown.map(r => `
+            <tr>
+              <td>${r.agent_name}</td>
+              <td>${r.provider}</td>
+              <td>${r.model}</td>
+              <td>${fmtNum(r.total_calls)}</td>
+              <td>${r.success_calls || 0} / ${r.error_calls || 0}</td>
+              <td>${fmtNum(r.total_tokens)}</td>
+              <td>${fmtCost(r.total_cost_usd)}</td>
+              <td>${r.avg_latency_ms || 0} ms</td>
+              <td>+${r.thumbs_up || 0} / -${r.thumbs_down || 0}</td>
+            </tr>
+          `).join("");
+        }
+
+        const logs = Array.isArray(logsData) ? logsData : (logsData.logs || []);
+        const logsBody = document.getElementById("logsBody");
+        if (!logs.length) {
+          logsBody.innerHTML = '<tr><td colspan="10" class="empty">No recent logs found.</td></tr>';
+        } else {
+          logsBody.innerHTML = logs.map(l => `
+            <tr>
+              <td>#${l.id}</td>
+              <td>${new Date(l.timestamp).toLocaleString()}</td>
+              <td>${l.team || "default"}</td>
+              <td>${l.agent_name}</td>
+              <td>${l.provider} / ${l.model}</td>
+              <td>${fmtNum(l.total_tokens)}</td>
+              <td>${fmtCost(l.estimated_cost_usd)}</td>
+              <td>${l.latency_ms} ms</td>
+              <td><span class="badge ${l.status === "success" ? "badge-ok" : "badge-err"}">${l.status}</span></td>
+              <td>${l.feedback || "-"}</td>
+            </tr>
+          `).join("");
+        }
+      } catch (err) {
+        console.error("Failed to load dashboard:", err);
+      }
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", loadDashboard);
+    loadDashboard();
+  </script>
+</body>
+</html>
