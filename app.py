@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import time
@@ -301,3 +302,45 @@ def get_stats():
 def get_logs(limit: int = 25):
     """Return recent LLM telemetry logs."""
     return {"logs": get_recent_logs(limit=limit)}
+
+@app.post("/dashboard/insights")
+def dashboard_insights():
+    """Send aggregated /stats JSON to Gemini and return an executive summary."""
+    if not gemini_client:
+        raise HTTPException(
+            status_code=400,
+            detail="GEMINI_API_KEY is missing. Add it to your .env file to generate insights.",
+        )
+
+    stats = get_summary_stats()
+    totals = stats.get("totals", {})
+    if not totals or totals.get("total_calls", 0) == 0:
+        return {
+            "provider": "gemini",
+            "model": GEMINI_MODEL,
+            "insights": "No LLM calls have been logged yet. Send a few prompts first, then generate insights.",
+        }
+
+    prompt = (
+        "You are an AI FinOps & Observability Analyst. "
+        """Analyze the following aggregated LLM telemetry JSON and return ONLY:
+1. A concise **3-bullet Executive Summary** (usage, latency/reliability, spend).
+2. **Cost-Saving Recommendations** (2-3 actionable bullets, e.g., model downshifting, retry/error fixes).
+
+"""
+        f"""Telemetry JSON:
+{json.dumps(stats, indent=2)}"""
+    )
+
+    try:
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+        )
+        return {
+            "provider": "gemini",
+            "model": GEMINI_MODEL,
+            "insights": response.text or "No insights returned.",
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to generate insights: {exc}")
