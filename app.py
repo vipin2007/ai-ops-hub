@@ -1,3 +1,9 @@
+"""FastAPI backend and AI Control Plane for AI Ops Hub.
+
+Handles prompt routing across Anthropic (Claude) and Google (Gemini),
+secret/PII redaction, SQLite telemetry logging, feedback, and executive insights.
+"""
+
 import json
 import os
 import re
@@ -62,6 +68,7 @@ SECRET_PATTERNS = [
 
 
 def redact_secrets(text: str) -> str:
+    # Scrub API keys and PII before prompts leave the server
     """Redact common PII and API secrets before sending prompts to external LLMs."""
     sanitized = text
     for pattern, replacement in SECRET_PATTERNS:
@@ -253,6 +260,7 @@ def ask_llm(payload: PromptRequest):
     if provider == "gemini":
         return call_gemini(safe_prompt, team=payload.team, agent_name=payload.agent_name)
     if provider == "auto":
+        # Prefer Gemini first, then fall back to Anthropic on HTTP errors
         try:
             return call_gemini(safe_prompt, team=payload.team, agent_name=payload.agent_name)
         except HTTPException:
@@ -313,7 +321,7 @@ def dashboard_insights():
             detail="GEMINI_API_KEY is missing. Add it to your .env file to generate insights.",
         )
 
-    stats = get_summary_stats()
+    stats = get_summary_stats()  # Aggregate tokens, cost, latency, and errors
     totals = stats.get("totals", {})
     if not totals or totals.get("total_calls", 0) == 0:
         return {
