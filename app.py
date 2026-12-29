@@ -1,4 +1,4 @@
-import json
+﻿import json
 import os
 import re
 import time
@@ -23,7 +23,7 @@ from telemetry import (
 
 load_dotenv()
 
-app = FastAPI(title="LLM Switcher Demo & AI Control Plane")
+app = FastAPI(title="AI Ops Hub & AI Control Plane")
 
 BASE_DIR = Path(__file__).resolve().parent
 MAX_PROMPT_LENGTH = 8000
