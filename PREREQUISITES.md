@@ -1,4 +1,4 @@
-﻿# Prerequisites & Installation Guide
+# Prerequisites & Installation Guide
 
 Follow these steps **in order** to install everything needed to run **`ai-ops-hub`** locally on Windows (PowerShell).
 
@@ -32,8 +32,8 @@ pip --version
 
 You need **at least one** API key to test the app (or both to switch between providers):
 
-- **Google Gemini (`GEMINI_API_KEY`)** â€” create a key in Google AI Studio: https://aistudio.google.com/
-- **Anthropic Claude (`ANTHROPIC_API_KEY`)** â€” create a key in Anthropic Console: https://console.anthropic.com/
+- **Google Gemini (`GEMINI_API_KEY`)** — create a key in Google AI Studio: https://aistudio.google.com/
+- **Anthropic Claude (`ANTHROPIC_API_KEY`)** — create a key in Anthropic Console: https://console.anthropic.com/
 
 ---
 
