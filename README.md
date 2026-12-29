@@ -1,11 +1,11 @@
-﻿# LLM Switcher Demo
+﻿# AI Ops Hub
 
 A minimal **FastAPI + plain HTML** web app that lets you switch between **Anthropic (Claude)** and **Google (Gemini)** from a dropdown, send a prompt, and view the reply.
 
 ## Project Structure
 
 ```text
-llm-switcher-demo/
+ai-ops-hub/
 |-- app.py              # FastAPI backend (serves UI + routes prompts to Anthropic/Gemini)
 |-- static/
 |   `-- index.html      # Single-page frontend (HTML, CSS, JavaScript)
@@ -32,8 +32,8 @@ llm-switcher-demo/
 
 ### 1. Clone the repository
 ```powershell
-git clone [https://github.com/vipin2007/llm-switcher-demo.git](https://github.com/vipin2007/llm-switcher-demo.git)
-cd llm-switcher-demo
+git clone [https://github.com/vipin2007/ai-ops-hub.git](https://github.com/vipin2007/ai-ops-hub.git)
+cd ai-ops-hub
 ```
 
 ### 2. Choose Virtual Environment (`.venv`) OR Global Python
@@ -103,8 +103,8 @@ INFO:     Application startup complete.
 Here are the exact issues hit during setup and how to avoid them:
 
 ### 1. `.\.venv\Scripts\Activate.ps1 is not recognized`
-- **Why it happens:** You tried to activate `.venv` before creating it, or you ran the command outside the `llm-switcher-demo` folder.
-- **Fix:** Make sure you are inside `llm-switcher-demo` and run `python -m venv .venv` first, then run `.\.venv\Scripts\Activate.ps1`. Confirm `(.venv)` appears at the start of your PowerShell prompt.
+- **Why it happens:** You tried to activate `.venv` before creating it, or you ran the command outside the `ai-ops-hub` folder.
+- **Fix:** Make sure you are inside `ai-ops-hub` and run `python -m venv .venv` first, then run `.\.venv\Scripts\Activate.ps1`. Confirm `(.venv)` appears at the start of your PowerShell prompt.
 
 ### 2. `ModuleNotFoundError: No module named 'anthropic'` (or `'google'`)
 - **Why it happens:** `uvicorn` ran using a Python environment where `requirements.txt` wasn't installed yet (for example, running global `uvicorn` without activating `.venv` or before running `pip install -r requirements.txt`).

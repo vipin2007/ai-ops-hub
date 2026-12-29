@@ -1,6 +1,6 @@
-﻿# Code Walkthrough: LLM Switcher Demo
+﻿# Code Walkthrough: AI Ops Hub
 
-A step-by-step guide explaining how **`llm-switcher-demo`** works end to end.
+A step-by-step guide explaining how **`ai-ops-hub`** works end to end.
 
 ## Project Structure
 - `app.py` — FastAPI backend (serves UI + routes prompts to Anthropic/Gemini)
