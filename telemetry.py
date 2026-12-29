@@ -1,3 +1,9 @@
+"""SQLite telemetry store and cost calculator for AI Ops Hub.
+
+Tracks LLM calls, token counts, estimated USD spend, latency, errors, and
+user feedback so /stats, /logs, and /dashboard/insights can aggregate them.
+"""
+
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +20,11 @@ MODEL_PRICING_PER_1M = {
 
 
 def init_db() -> None:
-    """Create the telemetry table if it doesn't exist yet."""
+    """Initialize SQLite schema for LLM/agent telemetry logs.
+
+    Safe to call on every startup; uses CREATE TABLE IF NOT EXISTS so existing
+    rows and feedback labels are preserved.
+    """
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute(
             """
@@ -39,7 +49,7 @@ def init_db() -> None:
 
 
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    """Calculate approximate USD cost for a single LLM call."""
+    """Estimate USD spend from per-1M token rates; returns 0.0 for unknown models."""
     pricing = MODEL_PRICING_PER_1M.get(model)
     if not pricing:
         return 0.0
@@ -93,7 +103,7 @@ def log_llm_call(
 
 
 def record_feedback(log_id: int, feedback: str) -> bool:
-    """Update thumbs up/down feedback ('up' or 'down') for a logged call."""
+    """Persist quality feedback ('up'/'down') for a row; False if log_id is missing."""
     with sqlite3.connect(DB_PATH) as conn:
         cur = conn.execute(
             "UPDATE llm_logs SET feedback = ? WHERE id = ?",
@@ -103,7 +113,7 @@ def record_feedback(log_id: int, feedback: str) -> bool:
 
 
 def get_summary_stats() -> dict:
-    """Aggregate usage, cost, latency, errors, and feedback by agent, provider, and model."""
+    """Compute overall totals and per-(agent, provider, model) rollups for dashboards."""
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
