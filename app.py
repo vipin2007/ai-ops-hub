@@ -1,3 +1,9 @@
+from decimal import Decimal
+def _json_safe(v):
+    if isinstance(v, Decimal): return float(v)
+    if isinstance(v, dict): return {k: _json_safe(val) for k, val in v.items()}
+    if isinstance(v, list): return [_json_safe(i) for i in v]
+    return v
 """FastAPI backend and AI Control Plane for AI Ops Hub.
 
 Handles prompt routing across Anthropic (Claude) and Google (Gemini),
@@ -338,7 +344,7 @@ def dashboard_insights():
 
 """
         f"""Telemetry JSON:
-{json.dumps(stats, indent=2)}"""
+{json.dumps(_json_safe(stats), indent=2)}"""
     )
 
     try:
@@ -385,7 +391,7 @@ def dashboard_insights():
 
 """
             f"""Telemetry JSON:
-{json.dumps(stats, indent=2)}"""
+{json.dumps(_json_safe(stats), indent=2)}"""
         )
 
         client = genai.Client(api_key=api_key)
