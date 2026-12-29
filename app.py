@@ -12,7 +12,7 @@ from pathlib import Path
 
 from anthropic import Anthropic
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from google import genai
@@ -402,3 +402,84 @@ def dashboard_insights():
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to generate insights: {exc}")
+
+
+# --- Multi-Org Auth & OpenTelemetry (OTLP) Binding ---
+def _load_tenant_keys() -> dict[str, str]:
+    """Parse TENANT_API_KEYS env var ('key1:team1,key2:team2') into a lookup dict."""
+    raw = os.getenv("TENANT_API_KEYS", "")
+    mapping: dict[str, str] = {}
+    for pair in raw.split(","):
+        if ":" in pair:
+            key, team = pair.split(":", 1)
+            mapping[key.strip()] = team.strip()
+    return mapping
+
+
+def verify_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> str:
+    """Validate X-API-Key header and return the mapped team name.
+
+    If TENANT_API_KEYS is not configured, falls back to 'default' for local testing.
+    """
+    keys = _load_tenant_keys()
+    if not keys:
+        return "default"
+    if not x_api_key or x_api_key not in keys:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key header.")
+    return keys[x_api_key]
+
+
+def _otlp_attrs(items: list[dict]) -> dict[str, object]:
+    """Flatten OTLP key/value attribute arrays into a plain Python dict."""
+    out: dict[str, object] = {}
+    for item in items or []:
+        k = item.get("key")
+        v = item.get("value", {})
+        if not k or not isinstance(v, dict):
+            continue
+        if "stringValue" in v:
+            out[k] = v["stringValue"]
+        elif "intValue" in v:
+            out[k] = int(v["intValue"])
+        elif "doubleValue" in v:
+            out[k] = float(v["doubleValue"])
+        elif "boolValue" in v:
+            out[k] = bool(v["boolValue"])
+    return out
+
+
+@app.post("/v1/traces")
+def receive_otlp_traces(payload: dict, team: str = Depends(verify_api_key)):
+    """Receive standard OTLP/HTTP JSON trace payloads and log them to telemetry.db.
+
+    External agents (Docker/K8s/Python/Java/Node) bind via:
+      OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8000
+      OTEL_EXPORTER_OTLP_HEADERS=x-api-key=key-goofy
+    """
+    ingested = 0
+    for rs in payload.get("resourceSpans", []):
+        res_attrs = _otlp_attrs(rs.get("resource", {}).get("attributes", []))
+        agent_name = str(res_attrs.get("service.name", "unknown-agent"))
+        for ss in rs.get("scopeSpans", []):
+            for span in ss.get("spans", []):
+                attrs = _otlp_attrs(span.get("attributes", []))
+                start_ns = int(span.get("startTimeUnixNano", 0))
+                end_ns = int(span.get("endTimeUnixNano", 0))
+                latency_ms = max(0, (end_ns - start_ns) // 1_000_000) if end_ns >= start_ns else 0
+
+                status_code = span.get("status", {}).get("code", 0)
+                is_error = status_code == 2 or str(attrs.get("status", "")).lower() == "error"
+
+                log_llm_call(
+                    team=team,
+                    agent_name=agent_name,
+                    provider=str(attrs.get("gen_ai.system", attrs.get("provider", "custom"))),
+                    model=str(attrs.get("gen_ai.request.model", attrs.get("model", "unknown"))),
+                    input_tokens=int(attrs.get("gen_ai.usage.input_tokens", 0)),
+                    output_tokens=int(attrs.get("gen_ai.usage.output_tokens", 0)),
+                    latency_ms=latency_ms,
+                    status="error" if is_error else "success",
+                    error_message=span.get("status", {}).get("message") if is_error else None,
+                )
+                ingested += 1
+    return {"status": "ok", "team": team, "ingested_spans": ingested}
