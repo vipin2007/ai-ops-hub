@@ -210,8 +210,8 @@
               <td>${r.agent_name}</td>
               <td>${r.provider}</td>
               <td>${r.model}</td>
-              <td>${fmtNum(r.total_calls)}</td>
-              <td>${fmtNum(r.success_calls)} / ${fmtNum(r.error_calls)}</td>
+              <td>${fmtNum(r.calls)}</td>
+              <td>${fmtNum((r.calls || 0) - (r.errors || 0))} / ${fmtNum(r.errors)}</td>
               <td>${fmtNum(r.total_tokens)}</td>
               <td>${fmtCost(r.total_cost_usd)}</td>
               <td>${r.avg_latency_ms} ms</td>
