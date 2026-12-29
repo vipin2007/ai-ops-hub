@@ -1,6 +1,6 @@
 # Prerequisites & Installation Guide
 
-Follow these steps **in order** to install everything needed to run **`llm-switcher-demo`** locally on Windows (PowerShell).
+Follow these steps **in order** to install everything needed to run **`ai-ops-hub`** locally on Windows (PowerShell).
 
 ---
 
@@ -40,8 +40,8 @@ You need **at least one** API key to test the app (or both to switch between pro
 ## 4. Clone the Repository & Enter the Folder
 
 ```powershell
-git clone https://github.com/vipin2007/llm-switcher-demo.git
-cd llm-switcher-demo
+git clone https://github.com/vipin2007/ai-ops-hub.git
+cd ai-ops-hub
 ```
 
 ---

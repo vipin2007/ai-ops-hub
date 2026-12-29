@@ -1,183 +1,404 @@
-﻿# os: lets us read environment variables (API keys, model names) via os.getenv()
-import os
+"""FastAPI backend and AI Control Plane for AI Ops Hub.
 
-# Path: gives us clean, cross-platform file paths (Windows, Mac, Linux)
+Handles prompt routing across Anthropic (Claude) and Google (Gemini),
+secret/PII redaction, SQLite telemetry logging, feedback, and executive insights.
+"""
+
+import json
+import os
+import re
+import time
 from pathlib import Path
 
-# Anthropic: the official client class from the `anthropic` SDK
 from anthropic import Anthropic
-
-# load_dotenv: reads the .env file in the project folder and puts values into os.environ
 from dotenv import load_dotenv
-
-# FastAPI: main web app class; HTTPException: lets us return clean HTTP errors (400, 500)
 from fastapi import FastAPI, HTTPException
-
-# FileResponse: lets an endpoint send back a raw file (our index.html) directly
 from fastapi.responses import FileResponse
-
-# StaticFiles: serves everything inside the /static folder under the /static URL path
 from fastapi.staticfiles import StaticFiles
-
-# genai: the official Google Gemini SDK module
 from google import genai
-
-# BaseModel: from Pydantic; automatically validates incoming/outgoing JSON shapes
 from pydantic import BaseModel
 
+from telemetry import (
+    estimate_cost,
+    get_recent_logs,
+    get_summary_stats,
+    init_db,
+    log_llm_call,
+    record_feedback,
+)
 
-# ------------------------------------------------------------------------------
-# 1. ENVIRONMENT & APP SETUP
-# ------------------------------------------------------------------------------
-# Load variables from .env into the process environment BEFORE reading them
 load_dotenv()
 
-# Create the FastAPI application instance; title appears in auto-docs (/docs)
-app = FastAPI(title="LLM Switcher Demo")
+app = FastAPI(title="AI Ops Hub & AI Control Plane")
 
-# __file__ is the path to app.py; .parent is the llm-switcher-demo/ folder itself
-BASE_DIR = Path(__file__).parent
+BASE_DIR = Path(__file__).resolve().parent
+MAX_PROMPT_LENGTH = 8000
 
-# Mount the local `static/` folder so URLs like /static/index.html are reachable
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+init_db()
+
+PROMPT_TEMPLATES = [
+    {
+        "id": "summarize",
+        "name": "Executive Summary",
+        "description": "Summarize technical text into 3 concise bullet points.",
+        "prompt": "Summarize the following text into 3 concise bullet points for an executive audience:\n\n",
+    },
+    {
+        "id": "code-review",
+        "name": "Code Review",
+        "description": "Review code for bugs, security issues, and readability.",
+        "prompt": "Review the following code for potential bugs, security vulnerabilities, and performance improvements:\n\n",
+    },
+    {
+        "id": "incident-triage",
+        "name": "Incident Triage",
+        "description": "Analyze error logs and suggest root cause & next steps.",
+        "prompt": "Analyze the following error logs, identify the likely root cause, and propose immediate mitigation steps:\n\n",
+    },
+]
+
+SECRET_PATTERNS = [
+    (re.compile(r"sk-ant-[A-Za-z0-9\-_]{10,}"), "[REDACTED_ANTHROPIC_KEY]"),
+    (re.compile(r"sk-[A-Za-z0-9]{16,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"AIza[0-9A-Za-z\-_]{20,}"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[REDACTED_SSN]"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
+]
 
 
-# ------------------------------------------------------------------------------
-# 2. LLM CLIENT INITIALIZATION (Anthropic + Gemini)
-# ------------------------------------------------------------------------------
-# Read Anthropic settings from .env; fall back to claude-3-5-sonnet-latest if model unset
-anthropic_api_key = os.getenv("ANTHROPIC_API_KEY")
-anthropic_model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
-# Only create the Anthropic client if a key exists so startup won't crash if it's missing
-anthropic_client = Anthropic(api_key=anthropic_api_key) if anthropic_api_key else None
-
-# Read Gemini settings from .env; fall back to gemini-2.5-flash if model unset
-gemini_api_key = os.getenv("GEMINI_API_KEY")
-gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-# Only create the Gemini client if GEMINI_API_KEY is configured
-gemini_client = genai.Client(api_key=gemini_api_key) if gemini_api_key else None
+def redact_secrets(text: str) -> str:
+    # Scrub API keys and PII before prompts leave the server
+    """Redact common PII and API secrets before sending prompts to external LLMs."""
+    sanitized = text
+    for pattern, replacement in SECRET_PATTERNS:
+        sanitized = pattern.sub(replacement, sanitized)
+    return sanitized
 
 
-# ------------------------------------------------------------------------------
-# 3. REQUEST & RESPONSE SCHEMAS (DATA CONTRACTS)
-# ------------------------------------------------------------------------------
 class PromptRequest(BaseModel):
-    """Defines the exact JSON structure the browser must send to POST /ask."""
-
-    # The text question or instruction typed by the user (required)
+    provider: str
     prompt: str
-
-    # Which LLM provider to use: "anthropic" or "gemini" (defaults to "anthropic")
-    provider: str = "anthropic"
+    team: str = "default"
+    agent_name: str = "llm-switcher"
 
 
 class PromptResponse(BaseModel):
-    """Defines the exact JSON structure POST /ask returns to the browser."""
-
-    # Echoes back which provider answered ("anthropic" or "gemini")
     provider: str
-
-    # Echoes back the exact model ID that generated the answer
     model: str
-
-    # The plain-text answer returned by the LLM
     reply: str
+    log_id: int | None = None
+    latency_ms: int | None = None
+    estimated_cost_usd: float | None = None
 
 
-# ------------------------------------------------------------------------------
-# 4. PROVIDER HELPER FUNCTIONS
-# ------------------------------------------------------------------------------
-def call_anthropic(user_prompt: str) -> PromptResponse:
-    """Sends the user prompt to Anthropic's Messages API and returns a PromptResponse."""
-    # Guard: return a clear HTTP 500 error if ANTHROPIC_API_KEY wasn't set in .env
-    if anthropic_client is None:
-        raise HTTPException(
-            status_code=500,
-            detail="ANTHROPIC_API_KEY is missing. Add it to your .env file.",
-        )
+class TelemetryIngestRequest(BaseModel):
+    team: str = "default"
+    agent_name: str
+    provider: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
+    status: str = "success"
+    error_message: str | None = None
 
+
+class FeedbackRequest(BaseModel):
+    log_id: int
+    feedback: str
+
+
+def call_anthropic(
+    prompt: str, team: str = "default", agent_name: str = "llm-switcher"
+) -> PromptResponse:
+    """Send prompt to Anthropic Claude and log telemetry."""
+    api_key = os.getenv("ANTHROPIC_API_KEY")
+    model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
+    if not api_key:
+        raise HTTPException(status_code=500, detail="ANTHROPIC_API_KEY is not configured.")
+
+    start = time.perf_counter()
     try:
-        # Call Anthropic's Messages API
-        # - model: which Claude model generates the answer
-        # - max_tokens: upper limit on reply length
-        # - messages: conversation list with role="user"
-        message = anthropic_client.messages.create(
-            model=anthropic_model,
+        client = Anthropic(api_key=api_key)
+        response = client.messages.create(
+            model=model,
             max_tokens=1024,
-            messages=[{"role": "user", "content": user_prompt}],
+            messages=[{"role": "user", "content": prompt}],
         )
-        # message.content is a list of content blocks; index [0].text is the reply string
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        reply = "".join(
+            block.text for block in response.content if getattr(block, "type", "") == "text"
+        )
+        input_tokens = getattr(response.usage, "input_tokens", 0) or 0
+        output_tokens = getattr(response.usage, "output_tokens", 0) or 0
+        log_id = log_llm_call(
+            team=team,
+            agent_name=agent_name,
+            provider="anthropic",
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            status="success",
+        )
         return PromptResponse(
             provider="anthropic",
-            model=anthropic_model,
-            reply=message.content[0].text,
+            model=model,
+            reply=reply,
+            log_id=log_id,
+            latency_ms=latency_ms,
+            estimated_cost_usd=estimate_cost(model, input_tokens, output_tokens),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        # Catch SDK/network/auth errors and return them cleanly instead of crashing
-        raise HTTPException(status_code=500, detail=f"Anthropic error: {exc}")
-
-
-def call_gemini(user_prompt: str) -> PromptResponse:
-    """Sends the user prompt to Google's Gemini API and returns a PromptResponse."""
-    # Guard: return a clear HTTP 500 error if GEMINI_API_KEY wasn't set in .env
-    if gemini_client is None:
-        raise HTTPException(
-            status_code=500,
-            detail="GEMINI_API_KEY is missing. Add it to your .env file.",
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        log_llm_call(
+            team=team,
+            agent_name=agent_name,
+            provider="anthropic",
+            model=model,
+            input_tokens=0,
+            output_tokens=0,
+            latency_ms=latency_ms,
+            status="error",
+            error_message=str(exc),
         )
+        raise HTTPException(status_code=502, detail=f"Anthropic error: {exc}") from exc
 
+
+def call_gemini(
+    prompt: str, team: str = "default", agent_name: str = "llm-switcher"
+) -> PromptResponse:
+    """Send prompt to Google Gemini and log telemetry."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    if not api_key:
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured.")
+
+    start = time.perf_counter()
     try:
-        # Call Gemini's generate_content API
-        # - model: which Gemini model generates the answer
-        # - contents: the prompt text sent to the model
-        response = gemini_client.models.generate_content(
-            model=gemini_model,
-            contents=user_prompt,
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(model=model, contents=prompt)
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        reply = response.text or ""
+        usage = getattr(response, "usage_metadata", None)
+        input_tokens = getattr(usage, "prompt_token_count", 0) or 0
+        output_tokens = getattr(usage, "candidates_token_count", 0) or 0
+        log_id = log_llm_call(
+            team=team,
+            agent_name=agent_name,
+            provider="gemini",
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=latency_ms,
+            status="success",
         )
-        # response.text contains the generated plain-text reply (fallback if empty)
         return PromptResponse(
             provider="gemini",
-            model=gemini_model,
-            reply=response.text or "(Empty response from Gemini)",
+            model=model,
+            reply=reply,
+            log_id=log_id,
+            latency_ms=latency_ms,
+            estimated_cost_usd=estimate_cost(model, input_tokens, output_tokens),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
-        # Catch SDK/network/auth errors and return them cleanly instead of crashing
-        raise HTTPException(status_code=500, detail=f"Gemini error: {exc}")
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        log_llm_call(
+            team=team,
+            agent_name=agent_name,
+            provider="gemini",
+            model=model,
+            input_tokens=0,
+            output_tokens=0,
+            latency_ms=latency_ms,
+            status="error",
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=502, detail=f"Gemini error: {exc}") from exc
 
 
-# ------------------------------------------------------------------------------
-# 5. ROUTES / ENDPOINTS
-# ------------------------------------------------------------------------------
 @app.get("/")
 def serve_home():
-    """
-    Handles GET requests to the root URL ("/").
-    Streams static/index.html directly so the browser renders the web UI.
-    Without this route, visiting "/" would return a 404 Not Found error.
-    """
+    """Serve the main LLM Switcher web UI."""
     return FileResponse(BASE_DIR / "static" / "index.html")
+
+
+@app.get("/dashboard")
+def serve_dashboard():
+    """Serve the Org AI Observability & FinOps Dashboard."""
+    return FileResponse(BASE_DIR / "static" / "dashboard.html")
+
+
+@app.get("/templates")
+def list_templates():
+    """Return reusable prompt templates."""
+    return {"templates": PROMPT_TEMPLATES}
 
 
 @app.post("/ask", response_model=PromptResponse)
 def ask_llm(payload: PromptRequest):
-    """
-    Handles POST requests to "/ask".
-    1. Trims whitespace and rejects empty prompts (HTTP 400)
-    2. Normalizes the provider name to lowercase
-    3. Routes to call_anthropic() or call_gemini()
-    """
+    """Route prompt through guardrails, provider selection / auto-fallback, and telemetry."""
     user_prompt = payload.prompt.strip()
     if not user_prompt:
         raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
+    if len(user_prompt) > MAX_PROMPT_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Prompt exceeds maximum length of {MAX_PROMPT_LENGTH} characters.",
+        )
 
+    safe_prompt = redact_secrets(user_prompt)
     provider = payload.provider.strip().lower()
-    if provider == "anthropic":
-        return call_anthropic(user_prompt)
-    if provider == "gemini":
-        return call_gemini(user_prompt)
 
-    # Reject any unknown provider name with HTTP 400 Bad Request
+    if provider == "anthropic":
+        return call_anthropic(safe_prompt, team=payload.team, agent_name=payload.agent_name)
+    if provider == "gemini":
+        return call_gemini(safe_prompt, team=payload.team, agent_name=payload.agent_name)
+    if provider == "auto":
+        # Prefer Gemini first, then fall back to Anthropic on HTTP errors
+        try:
+            return call_gemini(safe_prompt, team=payload.team, agent_name=payload.agent_name)
+        except HTTPException:
+            return call_anthropic(safe_prompt, team=payload.team, agent_name=payload.agent_name)
+
     raise HTTPException(
         status_code=400,
-        detail=f"Unsupported provider '{provider}'. Choose 'anthropic' or 'gemini'.",
+        detail="Unsupported provider. Use 'gemini', 'anthropic', or 'auto'.",
     )
+
+
+@app.post("/telemetry")
+def ingest_telemetry(payload: TelemetryIngestRequest):
+    """Ingest telemetry from external AI agents."""
+    log_id = log_llm_call(
+        team=payload.team,
+        agent_name=payload.agent_name,
+        provider=payload.provider,
+        model=payload.model,
+        input_tokens=payload.input_tokens,
+        output_tokens=payload.output_tokens,
+        latency_ms=payload.latency_ms,
+        status=payload.status,
+        error_message=payload.error_message,
+    )
+    return {"status": "logged", "id": log_id}
+
+
+@app.post("/feedback")
+def submit_feedback(payload: FeedbackRequest):
+    """Record thumbs up/down feedback for a logged LLM call."""
+    if payload.feedback not in ("up", "down"):
+        raise HTTPException(status_code=400, detail="Feedback must be 'up' or 'down'.")
+    updated = record_feedback(payload.log_id, payload.feedback)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Log ID not found.")
+    return {"status": "ok", "log_id": payload.log_id, "feedback": payload.feedback}
+
+
+@app.get("/stats")
+def get_stats():
+    """Return aggregated usage, cost, latency, error, and feedback statistics."""
+    return get_summary_stats()
+
+
+@app.get("/logs")
+def get_logs(limit: int = 25):
+    """Return recent LLM telemetry logs."""
+    return {"logs": get_recent_logs(limit=limit)}
+
+'''
+@app.post("/dashboard/insights")
+def dashboard_insights():
+    """Send aggregated /stats JSON to Gemini and return an executive summary."""
+    if not gemini_client:
+        raise HTTPException(
+            status_code=400,
+            detail="GEMINI_API_KEY is missing. Add it to your .env file to generate insights.",
+        )
+
+    stats = get_summary_stats()  # Aggregate tokens, cost, latency, and errors
+    totals = stats.get("totals", {})
+    if not totals or totals.get("total_calls", 0) == 0:
+        return {
+            "provider": "gemini",
+            "model": GEMINI_MODEL,
+            "insights": "No LLM calls have been logged yet. Send a few prompts first, then generate insights.",
+        }
+
+    prompt = (
+        "You are an AI FinOps & Observability Analyst. "
+        """Analyze the following aggregated LLM telemetry JSON and return ONLY:
+1. A concise **3-bullet Executive Summary** (usage, latency/reliability, spend).
+2. **Cost-Saving Recommendations** (2-3 actionable bullets, e.g., model downshifting, retry/error fixes).
+
+"""
+        f"""Telemetry JSON:
+{json.dumps(stats, indent=2)}"""
+    )
+
+    try:
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+        )
+        return {
+            "provider": "gemini",
+            "model": GEMINI_MODEL,
+            "insights": response.text or "No insights returned.",
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to generate insights: {exc}")
+'''
+
+
+@app.post("/dashboard/insights")
+def dashboard_insights():
+    """Send aggregated /stats JSON to Gemini and return an executive summary."""
+    try:
+        api_key = os.getenv("GEMINI_API_KEY")
+        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        if not api_key:
+            raise HTTPException(
+                status_code=400,
+                detail="GEMINI_API_KEY is missing. Add it to your .env file to generate insights.",
+            )
+
+        stats = get_summary_stats()
+        totals = stats.get("totals", {})
+        if not totals or totals.get("total_calls", 0) == 0:
+            return {
+                "provider": "gemini",
+                "model": model,
+                "insights": "No LLM calls have been logged yet. Send a few prompts first, then generate insights.",
+            }
+
+        prompt = (
+            "You are an AI FinOps & Observability Analyst. "
+            """Analyze the following aggregated LLM telemetry JSON and return ONLY:
+1. A concise **3-bullet Executive Summary** (usage, latency/reliability, spend).
+2. **Cost-Saving Recommendations** (2-3 actionable bullets, e.g., model downshifting, retry/error fixes).
+
+"""
+            f"""Telemetry JSON:
+{json.dumps(stats, indent=2)}"""
+        )
+
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+        )
+        return {
+            "provider": "gemini",
+            "model": model,
+            "insights": response.text or "No insights returned.",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to generate insights: {exc}")
