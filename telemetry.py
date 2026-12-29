@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -112,7 +113,7 @@ def init_db() -> None:
         """
 
     with _get_connection() as conn:
-        with conn.cursor() as cur:
+        with closing(conn.cursor()) as cur:
             cur.execute(ddl)
         conn.commit()
 
@@ -176,7 +177,7 @@ def log_llm_call(
     )
 
     with _get_connection() as conn:
-        with conn.cursor() as cur:
+        with closing(conn.cursor()) as cur:
             if USE_POSTGRES:
                 cur.execute(
                     f"""
@@ -213,7 +214,7 @@ def record_feedback(log_id: int, feedback: str) -> bool:
     """Attach user feedback (e.g., 'up' or 'down') to an existing call log."""
     p = _placeholder()
     with _get_connection() as conn:
-        with conn.cursor() as cur:
+        with closing(conn.cursor()) as cur:
             cur.execute(
                 f"UPDATE llm_calls SET feedback = {p} WHERE id = {p}",
                 (feedback, int(log_id)),
@@ -226,7 +227,7 @@ def record_feedback(log_id: int, feedback: str) -> bool:
 def get_summary_stats() -> dict[str, Any]:
     """Aggregate global totals and per-team/agent/provider/model breakdowns."""
     with _get_connection() as conn:
-        with conn.cursor() as cur:
+        with closing(conn.cursor()) as cur:
             cur.execute(
                 """
                 SELECT
@@ -277,7 +278,7 @@ def get_recent_logs(limit: int = 25) -> list[dict[str, Any]]:
     safe_limit = max(1, min(int(limit), 500))
     p = _placeholder()
     with _get_connection() as conn:
-        with conn.cursor() as cur:
+        with closing(conn.cursor()) as cur:
             cur.execute(
                 f"""
                 SELECT *
