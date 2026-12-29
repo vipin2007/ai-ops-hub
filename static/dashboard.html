@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -228,7 +228,7 @@
           logsBody.innerHTML = logs.map(l => `
             <tr>
               <td>#${l.id}</td>
-              <td>${new Date(l.timestamp).toLocaleString()}</td>
+              <td>${new Date(l.created_at).toLocaleString()}</td>
               <td>${l.team || "default"}</td>
               <td>${l.agent_name}</td>
               <td>${l.provider} / ${l.model}</td>
