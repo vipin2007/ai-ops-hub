@@ -344,7 +344,7 @@ def dashboard_insights():
 
 """
         f"""Telemetry JSON:
-{json.dumps(stats, indent=2)}"""
+{json.dumps(_json_safe(stats), indent=2)}"""
     )
 
     try:
@@ -391,7 +391,7 @@ def dashboard_insights():
 
 """
             f"""Telemetry JSON:
-{json.dumps(stats, indent=2)}"""
+{json.dumps(_json_safe(stats), indent=2)}"""
         )
 
         client = genai.Client(api_key=api_key)
