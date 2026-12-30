@@ -10,3 +10,4 @@ anthropic
 google-genai
 
 psycopg[binary]>=3.1
+kafka-python-ng
