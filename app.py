@@ -35,7 +35,44 @@ from telemetry import (
 
 load_dotenv()
 
-app = FastAPI(title="AI Ops Hub & AI Control Plane")
+# Standard library helper to define FastAPI startup and shutdown logic in one place
+from contextlib import asynccontextmanager
+
+# Import background Kafka consumer lifecycle helpers we created in kafka_consumer.py
+from kafka_consumer import start_kafka_consumer, stop_kafka_consumer
+
+
+def handle_ai_ops_event(key, value, partition, offset):
+    """
+    Callback invoked for every message consumed from the 'ai-ops-events' Kafka topic.
+    - key: The session_id used by goofy-agent as the partition key.
+    - value: The deserialized JSON event dict (source, mode, session_id, user_message, status).
+    - partition: Which of the 2 Aiven Kafka partitions this message came from.
+    - offset: Sequential position of this message inside that partition.
+    """
+    # Log every consumed event so we can verify end-to-end streaming in Render logs
+    # (Later you can also write this event to SQLite / PostgreSQL or emit OTel metrics here)
+    print(f"[ai-ops-hub] consumed session={key} partition={partition} offset={offset} event={value}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    FastAPI lifespan handler replaces deprecated @app.on_event('startup'/'shutdown').
+    - Everything BEFORE `yield` runs ONCE when the server starts.
+    - Everything in `finally:` runs ONCE when the server shuts down.
+    """
+    # Start the Kafka consumer in a background daemon thread so it does NOT block HTTP requests
+    start_kafka_consumer(handle_ai_ops_event)
+    try:
+        # Hand control back to FastAPI so it can serve API requests normally
+        yield
+    finally:
+        # Signal the consumer thread's stop_event and wait up to 5s for a clean exit
+        stop_kafka_consumer()
+
+
+app = FastAPI(title="AI Ops Hub & AI Control Plane", lifespan=lifespan)
 
 BASE_DIR = Path(__file__).resolve().parent
 MAX_PROMPT_LENGTH = 8000
